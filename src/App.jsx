@@ -1,38 +1,78 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 
 const API = "https://job-portal-backend-pc0c.onrender.com";
 
+const emptyProfile = {
+  fullName: "",
+  email: "",
+  phone: "",
+  education: "",
+  skills: "",
+  experience: "",
+  about: "",
+  company: "",
+  companyDescription: "",
+  companyWebsite: "",
+};
+
+const emptyJob = {
+  title: "",
+  company: "",
+  location: "",
+  salary: "",
+  experience: "",
+  category: "",
+  description: "",
+};
+
 function App() {
   const [jobs, setJobs] = useState([]);
   const [applications, setApplications] = useState([]);
+  const [loadingJobs, setLoadingJobs] = useState(true);
+  const [loadingApplications, setLoadingApplications] = useState(false);
+
   const [search, setSearch] = useState("");
+  const [sortBy, setSortBy] = useState("newest");
+  const [savedJobs, setSavedJobs] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("saved_jobs")) || [];
+    } catch {
+      return [];
+    }
+  });
 
   const [currentUser, setCurrentUser] = useState(() => {
-    const saved = localStorage.getItem("jobportal_user");
-    return saved ? JSON.parse(saved) : null;
+    try {
+      return JSON.parse(localStorage.getItem("jobportal_user")) || null;
+    } catch {
+      return null;
+    }
   });
 
   const [profile, setProfile] = useState(() => {
-    const saved = localStorage.getItem("jobportal_profile");
-    return saved
-      ? JSON.parse(saved)
-      : {
-          fullName: "",
-          email: "",
-          phone: "",
-          education: "",
-          skills: "",
-          experience: "",
-          about: "",
-        };
+    try {
+      return (
+        JSON.parse(localStorage.getItem("jobportal_profile")) || {
+          ...emptyProfile,
+        }
+      );
+    } catch {
+      return { ...emptyProfile };
+    }
   });
 
   const [showLogin, setShowLogin] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [showCompanyProfile, setShowCompanyProfile] = useState(false);
   const [showMyApplications, setShowMyApplications] = useState(false);
-  const [showRecruiterDashboard, setShowRecruiterDashboard] = useState(false);
+  const [showRecruiterDashboard, setShowRecruiterDashboard] =
+    useState(false);
   const [showPostJob, setShowPostJob] = useState(false);
+  const [showSavedJobs, setShowSavedJobs] = useState(false);
+
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editingJob, setEditingJob] = useState(null);
 
   const [loginData, setLoginData] = useState({
     email: "",
@@ -50,27 +90,46 @@ function App() {
     message: "",
   });
 
-  const [jobForm, setJobForm] = useState({
-    title: "",
-    company: "",
-    location: "",
-    salary: "",
-    experience: "",
-    category: "",
-    description: "",
-  });
+  const [jobForm, setJobForm] = useState({ ...emptyJob });
+
+  const [toast, setToast] = useState("");
 
   useEffect(() => {
-    fetch(`${API}/jobs`)
-      .then((response) => {
-        if (!response.ok) throw new Error("Failed to load jobs");
-        return response.json();
-      })
-      .then((data) => setJobs(data))
-      .catch((error) => console.error(error));
+    loadJobs();
   }, []);
 
+  useEffect(() => {
+    if (toast) {
+      const timer = setTimeout(() => setToast(""), 2500);
+      return () => clearTimeout(timer);
+    }
+  }, [toast]);
+
+  const showToast = (message) => setToast(message);
+
+  const loadJobs = async () => {
+    setLoadingJobs(true);
+
+    try {
+      const response = await fetch(`${API}/jobs`);
+
+      if (!response.ok) {
+        throw new Error("Failed to load jobs");
+      }
+
+      const data = await response.json();
+      setJobs(data);
+    } catch (error) {
+      console.error(error);
+      showToast("Could not load jobs.");
+    } finally {
+      setLoadingJobs(false);
+    }
+  };
+
   const loadApplications = async () => {
+    setLoadingApplications(true);
+
     try {
       const response = await fetch(`${API}/applications`);
 
@@ -82,21 +141,78 @@ function App() {
       setApplications(data);
     } catch (error) {
       console.error(error);
-      alert("Could not load applications.");
+      showToast("Could not load applications.");
+    } finally {
+      setLoadingApplications(false);
     }
   };
 
-  const filteredJobs = jobs.filter((job) =>
-    `${job.title} ${job.company} ${job.location} ${job.category}`
-      .toLowerCase()
-      .includes(search.toLowerCase())
+  const sortedJobs = useMemo(() => {
+    const result = jobs.filter((job) =>
+      `${job.title} ${job.company} ${job.location} ${job.category}`
+        .toLowerCase()
+        .includes(search.toLowerCase())
+    );
+
+    if (sortBy === "title") {
+      return [...result].sort((a, b) =>
+        a.title.localeCompare(b.title)
+      );
+    }
+
+    if (sortBy === "company") {
+      return [...result].sort((a, b) =>
+        a.company.localeCompare(b.company)
+      );
+    }
+
+    return result;
+  }, [jobs, search, sortBy]);
+
+  const savedJobObjects = jobs.filter((job) =>
+    savedJobs.includes(Number(job.id))
   );
+
+  const myApplications = currentUser
+    ? applications.filter(
+        (application) =>
+          application.email?.toLowerCase() ===
+          currentUser.email.toLowerCase()
+      )
+    : [];
+
+  const recruiterCompany =
+    profile.company || currentUser?.company || "";
+
+  const recruiterJobs = recruiterCompany
+    ? jobs.filter(
+        (job) =>
+          job.company?.toLowerCase() === recruiterCompany.toLowerCase()
+      )
+    : [];
+
+  const toggleSavedJob = (jobId) => {
+    const numericId = Number(jobId);
+
+    const updated = savedJobs.includes(numericId)
+      ? savedJobs.filter((id) => id !== numericId)
+      : [...savedJobs, numericId];
+
+    setSavedJobs(updated);
+    localStorage.setItem("saved_jobs", JSON.stringify(updated));
+
+    showToast(
+      savedJobs.includes(numericId)
+        ? "Removed from saved jobs"
+        : "Job saved"
+    );
+  };
 
   const handleLogin = (e) => {
     e.preventDefault();
 
     if (!loginData.email.trim()) {
-      alert("Enter your email.");
+      showToast("Enter your email.");
       return;
     }
 
@@ -113,14 +229,21 @@ function App() {
       loadApplications();
       setShowRecruiterDashboard(true);
     }
+
+    showToast("Signed in successfully");
   };
 
   const logout = () => {
     localStorage.removeItem("jobportal_user");
     setCurrentUser(null);
+
+    setShowProfile(false);
+    setShowCompanyProfile(false);
     setShowMyApplications(false);
     setShowRecruiterDashboard(false);
-    setShowProfile(false);
+    setShowSavedJobs(false);
+
+    showToast("Signed out");
   };
 
   const saveProfile = (e) => {
@@ -137,16 +260,69 @@ function App() {
     );
 
     setProfile(updatedProfile);
-    setShowProfile(false);
-
-    alert("Profile saved successfully.");
+    setEditingProfile(false);
+    showToast("Profile saved successfully");
   };
 
-  const handleApplicationChange = (e) => {
-    setApplicationForm({
-      ...applicationForm,
+  const handleProfileChange = (e) => {
+    setProfile({
+      ...profile,
       [e.target.name]: e.target.value,
     });
+  };
+
+  const openProfile = () => {
+    setShowProfile(true);
+    setShowCompanyProfile(false);
+    setShowMyApplications(false);
+    setShowRecruiterDashboard(false);
+    setShowSavedJobs(false);
+    setEditingProfile(false);
+  };
+
+  const openCompanyProfile = () => {
+    setShowCompanyProfile(true);
+    setShowProfile(false);
+    setShowMyApplications(false);
+    setShowRecruiterDashboard(false);
+    setShowSavedJobs(false);
+    setEditingProfile(false);
+  };
+
+  const openApplications = () => {
+    loadApplications();
+    setShowMyApplications(true);
+    setShowProfile(false);
+    setShowCompanyProfile(false);
+    setShowRecruiterDashboard(false);
+    setShowSavedJobs(false);
+  };
+
+  const openRecruiterDashboard = () => {
+    loadApplications();
+    setShowRecruiterDashboard(true);
+    setShowProfile(false);
+    setShowCompanyProfile(false);
+    setShowMyApplications(false);
+    setShowSavedJobs(false);
+  };
+
+  const openSavedJobs = () => {
+    setShowSavedJobs(true);
+    setShowProfile(false);
+    setShowCompanyProfile(false);
+    setShowMyApplications(false);
+    setShowRecruiterDashboard(false);
+  };
+
+  const goHome = () => {
+    setShowProfile(false);
+    setShowCompanyProfile(false);
+    setShowMyApplications(false);
+    setShowRecruiterDashboard(false);
+    setShowSavedJobs(false);
+    setShowPostJob(false);
+    setEditingJob(null);
   };
 
   const openJob = (job) => {
@@ -168,15 +344,14 @@ function App() {
     }
 
     if (currentUser.role === "recruiter") {
-      alert("Recruiters cannot apply for jobs.");
+      showToast("Recruiters cannot apply for jobs.");
       return;
     }
 
     if (!profile.fullName || !profile.education || !profile.skills) {
-      alert(
-        "Please complete your profile with Name, Education and Skills before applying."
-      );
-      setShowProfile(true);
+      showToast("Complete your profile before applying.");
+      openProfile();
+      setEditingProfile(true);
       return;
     }
 
@@ -188,6 +363,13 @@ function App() {
     });
 
     setShowApplicationForm(true);
+  };
+
+  const handleApplicationChange = (e) => {
+    setApplicationForm({
+      ...applicationForm,
+      [e.target.name]: e.target.value,
+    });
   };
 
   const submitApplication = async (e) => {
@@ -216,7 +398,7 @@ function App() {
       await loadApplications();
     } catch (error) {
       console.error(error);
-      alert("Application could not be submitted.");
+      showToast("Application could not be submitted.");
     }
   };
 
@@ -227,119 +409,214 @@ function App() {
     });
   };
 
-  const postJob = async (e) => {
+  const openPostJob = () => {
+    setEditingJob(null);
+    setJobForm({
+      ...emptyJob,
+      company: profile.company || "",
+    });
+    setShowPostJob(true);
+  };
+
+  const openEditJob = (job) => {
+    setEditingJob(job);
+    setJobForm({
+      title: job.title || "",
+      company: job.company || "",
+      location: job.location || "",
+      salary: job.salary || "",
+      experience: job.experience || "",
+      category: job.category || "",
+      description: job.description || "",
+    });
+    setShowPostJob(true);
+  };
+
+  const saveJob = async (e) => {
     e.preventDefault();
 
+    const isEditing = Boolean(editingJob);
+
     try {
-      const response = await fetch(`${API}/jobs`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(jobForm),
-      });
+      const response = await fetch(
+        isEditing
+          ? `${API}/jobs/${editingJob.id}`
+          : `${API}/jobs`,
+        {
+          method: isEditing ? "PUT" : "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(jobForm),
+        }
+      );
 
       if (!response.ok) {
-        throw new Error("Failed to post job");
+        throw new Error("Failed to save job");
       }
 
-      const newJob = await response.json();
+      const savedJob = await response.json();
 
-      setJobs((prev) => [...prev, newJob]);
-
-      setJobForm({
-        title: "",
-        company: "",
-        location: "",
-        salary: "",
-        experience: "",
-        category: "",
-        description: "",
-      });
+      setJobs((prev) =>
+        isEditing
+          ? prev.map((job) =>
+              job.id === editingJob.id ? savedJob : job
+            )
+          : [...prev, savedJob]
+      );
 
       setShowPostJob(false);
-      alert("Job posted successfully.");
+      setEditingJob(null);
+      setJobForm({ ...emptyJob });
+
+      showToast(
+        isEditing
+          ? "Job updated successfully"
+          : "Job posted successfully"
+      );
     } catch (error) {
       console.error(error);
-      alert("Could not post job.");
+      showToast("Could not save job.");
     }
   };
 
-  const myApplications = currentUser
-    ? applications.filter(
-        (application) =>
-          application.email?.toLowerCase() === currentUser.email.toLowerCase()
-      )
-    : [];
+  const deleteJob = async (jobId) => {
+    const confirmed = window.confirm(
+      "Delete this job? This cannot be undone."
+    );
 
-  const getJobTitle = (jobId) => {
-    const job = jobs.find((item) => Number(item.id) === Number(jobId));
-    return job ? job.title : "Job";
+    if (!confirmed) return;
+
+    try {
+      const response = await fetch(`${API}/jobs/${jobId}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to delete job");
+      }
+
+      setJobs((prev) => prev.filter((job) => job.id !== jobId));
+      setSavedJobs((prev) => {
+        const updated = prev.filter((id) => id !== Number(jobId));
+        localStorage.setItem(
+          "saved_jobs",
+          JSON.stringify(updated)
+        );
+        return updated;
+      });
+
+      showToast("Job deleted successfully");
+    } catch (error) {
+      console.error(error);
+      showToast("Could not delete job.");
+    }
   };
 
-  const goHome = () => {
-    setShowProfile(false);
-    setShowMyApplications(false);
-    setShowRecruiterDashboard(false);
-    setShowPostJob(false);
+  const shareJob = async (job) => {
+    const url = `${window.location.origin}/?job=${job.id}`;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: job.title,
+          text: `${job.title} at ${job.company}`,
+          url,
+        });
+        return;
+      }
+
+      await navigator.clipboard.writeText(url);
+      showToast("Job link copied");
+    } catch (error) {
+      console.error(error);
+      showToast("Could not share job.");
+    }
   };
+
+  const copyJobLink = async (job) => {
+    const url = `${window.location.origin}/?job=${job.id}`;
+
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Job link copied");
+    } catch {
+      showToast("Could not copy link.");
+    }
+  };
+
+  const renderSkeletons = () => (
+    <div className="jobs-container">
+      {Array.from({ length: 6 }).map((_, index) => (
+        <div className="job-card skeleton-card" key={index}>
+          <div className="skeleton skeleton-logo" />
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton skeleton-line" />
+          <div className="skeleton skeleton-line short" />
+          <div className="skeleton skeleton-description" />
+          <div className="skeleton skeleton-button" />
+        </div>
+      ))}
+    </div>
+  );
 
   return (
     <div className="app">
-      {/* NAVBAR */}
       <header className="navbar">
         <div className="nav-content">
-          <div className="logo" onClick={goHome}>
+          <button className="logo" onClick={goHome}>
             Job<span>Portal</span>
-          </div>
+          </button>
 
           <nav>
             <button className="nav-link-button" onClick={goHome}>
               Jobs
             </button>
 
-            <a href="#about">About</a>
-
             {currentUser?.role === "seeker" && (
               <>
                 <button
                   className="nav-link-button"
-                  onClick={() => {
-                    setShowProfile(true);
-                    setShowMyApplications(false);
-                    setShowRecruiterDashboard(false);
-                  }}
+                  onClick={openProfile}
                 >
                   My Profile
                 </button>
 
                 <button
                   className="nav-link-button"
-                  onClick={() => {
-                    loadApplications();
-                    setShowMyApplications(true);
-                    setShowProfile(false);
-                    setShowRecruiterDashboard(false);
-                  }}
+                  onClick={openApplications}
                 >
                   My Applications
+                </button>
+
+                <button
+                  className="nav-link-button"
+                  onClick={openSavedJobs}
+                >
+                  Saved Jobs
                 </button>
               </>
             )}
 
             {currentUser?.role === "recruiter" && (
-              <button
-                className="nav-link-button"
-                onClick={() => {
-                  loadApplications();
-                  setShowRecruiterDashboard(true);
-                  setShowProfile(false);
-                  setShowMyApplications(false);
-                }}
-              >
-                Recruiter Dashboard
-              </button>
+              <>
+                <button
+                  className="nav-link-button"
+                  onClick={openCompanyProfile}
+                >
+                  Company Profile
+                </button>
+
+                <button
+                  className="nav-link-button"
+                  onClick={openRecruiterDashboard}
+                >
+                  Recruiter Dashboard
+                </button>
+              </>
             )}
+
+            <a href="#about">About</a>
           </nav>
 
           {currentUser ? (
@@ -365,14 +642,186 @@ function App() {
         </div>
       </header>
 
-      {/* PROFILE */}
       {showProfile && currentUser?.role === "seeker" ? (
         <main className="dashboard-page">
           <div className="dashboard-header">
             <div>
               <div className="eyebrow">JOB SEEKER</div>
               <h1>My Profile</h1>
-              <p>Complete your profile before applying for jobs.</p>
+              <p>Build your professional profile.</p>
+            </div>
+
+            <div className="dashboard-actions">
+              <button
+                className="secondary-btn"
+                onClick={goHome}
+              >
+                Browse Jobs
+              </button>
+
+              <button
+                className="primary-btn"
+                onClick={() =>
+                  setEditingProfile((value) => !value)
+                }
+              >
+                {editingProfile ? "Cancel Edit" : "Edit Profile"}
+              </button>
+            </div>
+          </div>
+
+          <div className="profile-card">
+            {!editingProfile ? (
+              <div className="profile-view">
+                <div className="profile-avatar">
+                  {profile.fullName
+                    ? profile.fullName.charAt(0).toUpperCase()
+                    : "U"}
+                </div>
+
+                <h2>
+                  {profile.fullName || "Your Name"}
+                </h2>
+
+                <p className="profile-email">
+                  {currentUser.email}
+                </p>
+
+                <div className="profile-details">
+                  <div>
+                    <span>Phone</span>
+                    <strong>{profile.phone || "Not added"}</strong>
+                  </div>
+
+                  <div>
+                    <span>Education</span>
+                    <strong>
+                      {profile.education || "Not added"}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Experience</span>
+                    <strong>
+                      {profile.experience || "Fresher"}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Skills</span>
+                    <strong>
+                      {profile.skills || "Not added"}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="profile-about">
+                  <h3>About Me</h3>
+                  <p>
+                    {profile.about ||
+                      "Add a short professional summary to your profile."}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <form
+                className="application-form"
+                onSubmit={saveProfile}
+              >
+                <div className="form-title">
+                  <h2>Edit Profile</h2>
+                  <p>
+                    Complete your profile to improve your job
+                    applications.
+                  </p>
+                </div>
+
+                <div className="profile-grid">
+                  <div className="form-group">
+                    <label>Full Name</label>
+                    <input
+                      name="fullName"
+                      value={profile.fullName}
+                      onChange={handleProfileChange}
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label>Email</label>
+                    <input
+                      value={currentUser.email}
+                      disabled
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label>Phone</label>
+                    <input
+                      name="phone"
+                      value={profile.phone}
+                      onChange={handleProfileChange}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label>Education</label>
+                    <input
+                      name="education"
+                      value={profile.education}
+                      onChange={handleProfileChange}
+                      placeholder="BE Computer Science"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label>Skills</label>
+                  <textarea
+                    name="skills"
+                    value={profile.skills}
+                    onChange={handleProfileChange}
+                    placeholder="Java, Spring Boot, React, MySQL..."
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Experience</label>
+                  <input
+                    name="experience"
+                    value={profile.experience}
+                    onChange={handleProfileChange}
+                    placeholder="Fresher / 1 year..."
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>About Me</label>
+                  <textarea
+                    name="about"
+                    value={profile.about}
+                    onChange={handleProfileChange}
+                    placeholder="Tell recruiters about yourself..."
+                  />
+                </div>
+
+                <button className="submit-btn" type="submit">
+                  Save Profile
+                </button>
+              </form>
+            )}
+          </div>
+        </main>
+      ) : showCompanyProfile &&
+        currentUser?.role === "recruiter" ? (
+        <main className="dashboard-page">
+          <div className="dashboard-header">
+            <div>
+              <div className="eyebrow">RECRUITER</div>
+              <h1>Company Profile</h1>
+              <p>Manage your company information.</p>
             </div>
 
             <button className="secondary-btn" onClick={goHome}>
@@ -382,124 +831,130 @@ function App() {
 
           <div className="profile-card">
             <form className="application-form" onSubmit={saveProfile}>
-              <div className="form-title">
-                <h2>Professional Profile</h2>
-                <p>
-                  Your profile details will be used while applying for jobs.
-                </p>
-              </div>
-
-              <div className="profile-grid">
-                <div className="form-group">
-                  <label>Full Name</label>
-                  <input
-                    name="fullName"
-                    value={profile.fullName}
-                    onChange={(e) =>
-                      setProfile({
-                        ...profile,
-                        fullName: e.target.value,
-                      })
-                    }
-                    placeholder="Your full name"
-                    required
-                  />
+              <div className="company-profile-header">
+                <div className="company-profile-icon">
+                  {(profile.company || "C").charAt(0).toUpperCase()}
                 </div>
-
-                <div className="form-group">
-                  <label>Email</label>
-                  <input
-                    value={currentUser.email}
-                    disabled
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>Phone</label>
-                  <input
-                    name="phone"
-                    value={profile.phone}
-                    onChange={(e) =>
-                      setProfile({
-                        ...profile,
-                        phone: e.target.value,
-                      })
-                    }
-                    placeholder="Phone number"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>Education</label>
-                  <input
-                    name="education"
-                    value={profile.education}
-                    onChange={(e) =>
-                      setProfile({
-                        ...profile,
-                        education: e.target.value,
-                      })
-                    }
-                    placeholder="BE Computer Science"
-                    required
-                  />
+                <div>
+                  <h2>
+                    {profile.company || "Your Company"}
+                  </h2>
+                  <p>Recruiter company profile</p>
                 </div>
               </div>
 
               <div className="form-group">
-                <label>Skills</label>
-                <textarea
-                  name="skills"
-                  value={profile.skills}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      skills: e.target.value,
-                    })
-                  }
-                  placeholder="Java, Spring Boot, React, MySQL..."
+                <label>Company Name</label>
+                <input
+                  name="company"
+                  value={profile.company}
+                  onChange={handleProfileChange}
+                  placeholder="Company name"
                   required
                 />
               </div>
 
               <div className="form-group">
-                <label>Experience</label>
+                <label>Company Website</label>
                 <input
-                  name="experience"
-                  value={profile.experience}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      experience: e.target.value,
-                    })
-                  }
-                  placeholder="Fresher / 1 year / 2 years..."
+                  name="companyWebsite"
+                  value={profile.companyWebsite}
+                  onChange={handleProfileChange}
+                  placeholder="https://company.com"
                 />
               </div>
 
               <div className="form-group">
-                <label>About Me</label>
+                <label>Company Description</label>
                 <textarea
-                  name="about"
-                  value={profile.about}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      about: e.target.value,
-                    })
-                  }
-                  placeholder="Tell recruiters about yourself..."
+                  name="companyDescription"
+                  value={profile.companyDescription}
+                  onChange={handleProfileChange}
+                  placeholder="Tell candidates about your company..."
                 />
               </div>
 
               <button className="submit-btn" type="submit">
-                Save Profile
+                Save Company Profile
               </button>
             </form>
           </div>
         </main>
-      ) : showMyApplications && currentUser?.role === "seeker" ? (
-        /* MY APPLICATIONS */
+      ) : showSavedJobs &&
+        currentUser?.role === "seeker" ? (
+        <main className="dashboard-page">
+          <div className="dashboard-header">
+            <div>
+              <div className="eyebrow">JOB SEEKER</div>
+              <h1>Saved Jobs</h1>
+              <p>Your bookmarked opportunities.</p>
+            </div>
+
+            <button className="secondary-btn" onClick={goHome}>
+              Browse Jobs
+            </button>
+          </div>
+
+          {savedJobObjects.length === 0 ? (
+            <div className="empty-dashboard">
+              <h3>No saved jobs</h3>
+              <p>Bookmark jobs you want to come back to.</p>
+            </div>
+          ) : (
+            <div className="jobs-container">
+              {savedJobObjects.map((job) => (
+                <article className="job-card" key={job.id}>
+                  <div className="card-header">
+                    <div className="company-logo">
+                      {job.company?.charAt(0)}
+                    </div>
+
+                    <span className="category-badge">
+                      {job.category}
+                    </span>
+                  </div>
+
+                  <h3>{job.title}</h3>
+                  <p className="company-name">{job.company}</p>
+
+                  <div className="job-info">
+                    <div>
+                      <span>Location</span>
+                      <strong>{job.location}</strong>
+                    </div>
+                    <div>
+                      <span>Salary</span>
+                      <strong>{job.salary}</strong>
+                    </div>
+                    <div>
+                      <span>Experience</span>
+                      <strong>{job.experience}</strong>
+                    </div>
+                  </div>
+
+                  <div className="card-actions">
+                    <button
+                      className="apply-btn"
+                      onClick={() => openJob(job)}
+                    >
+                      View Details →
+                    </button>
+
+                    <button
+                      className="icon-btn saved"
+                      onClick={() => toggleSavedJob(job.id)}
+                      title="Remove saved job"
+                    >
+                      ★
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </main>
+      ) : showMyApplications &&
+        currentUser?.role === "seeker" ? (
         <main className="dashboard-page">
           <div className="dashboard-header">
             <div>
@@ -513,20 +968,29 @@ function App() {
             </button>
           </div>
 
-          {myApplications.length === 0 ? (
+          {loadingApplications ? (
+            <div className="loading-panel">
+              Loading applications...
+            </div>
+          ) : myApplications.length === 0 ? (
             <div className="empty-dashboard">
               <h3>No applications yet</h3>
-              <p>Your applications will appear here.</p>
+              <p>Your submitted applications will appear here.</p>
             </div>
           ) : (
             <div className="application-list">
               {myApplications.map((application) => (
-                <div className="application-card" key={application.id}>
+                <div
+                  className="application-card"
+                  key={application.id}
+                >
                   <div>
-                    <span className="status-badge">Applied</span>
-
-                    <h3>{getJobTitle(application.jobId)}</h3>
-
+                    <span className="status-badge">
+                      Applied
+                    </span>
+                    <h3>
+                      {getJobTitle(jobs, application.jobId)}
+                    </h3>
                     <p>{application.fullName}</p>
                   </div>
 
@@ -541,23 +1005,25 @@ function App() {
         </main>
       ) : showRecruiterDashboard &&
         currentUser?.role === "recruiter" ? (
-        /* RECRUITER */
         <main className="dashboard-page">
           <div className="dashboard-header">
             <div>
               <div className="eyebrow">RECRUITER</div>
               <h1>Recruiter Dashboard</h1>
-              <p>Manage jobs and review candidates.</p>
+              <p>Manage your jobs and review candidates.</p>
             </div>
 
             <div className="dashboard-actions">
-              <button className="secondary-btn" onClick={goHome}>
+              <button
+                className="secondary-btn"
+                onClick={goHome}
+              >
                 Browse Jobs
               </button>
 
               <button
                 className="primary-btn"
-                onClick={() => setShowPostJob(true)}
+                onClick={openPostJob}
               >
                 + Post a Job
               </button>
@@ -566,24 +1032,118 @@ function App() {
 
           <div className="stats-grid">
             <div className="stat-card">
-              <span>Total Jobs</span>
+              <span>All Jobs</span>
               <strong>{jobs.length}</strong>
             </div>
 
             <div className="stat-card">
-              <span>Total Applications</span>
+              <span>My Jobs</span>
+              <strong>{recruiterJobs.length}</strong>
+            </div>
+
+            <div className="stat-card">
+              <span>Applications</span>
               <strong>{applications.length}</strong>
             </div>
 
             <div className="stat-card">
-              <span>Role</span>
-              <strong>Recruiter</strong>
+              <span>Saved Jobs</span>
+              <strong>{savedJobs.length}</strong>
             </div>
           </div>
 
           <section className="dashboard-section">
             <div className="dashboard-section-title">
-              <h2>Applications</h2>
+              <div>
+                <h2>My Jobs</h2>
+                <p className="section-subtitle">
+                  {recruiterCompany
+                    ? `Jobs posted by ${recruiterCompany}`
+                    : "Set your company profile to manage your jobs."}
+                </p>
+              </div>
+
+              <button
+                className="secondary-btn"
+                onClick={loadJobs}
+              >
+                Refresh
+              </button>
+            </div>
+
+            {!recruiterCompany ? (
+              <div className="empty-dashboard">
+                <h3>Set up your company first</h3>
+                <p>
+                  Add your company name in Company Profile before
+                  posting jobs.
+                </p>
+
+                <button
+                  className="primary-btn dashboard-empty-btn"
+                  onClick={openCompanyProfile}
+                >
+                  Company Profile
+                </button>
+              </div>
+            ) : recruiterJobs.length === 0 ? (
+              <div className="empty-dashboard">
+                <h3>No jobs posted yet</h3>
+                <p>Create your first job opening.</p>
+
+                <button
+                  className="primary-btn dashboard-empty-btn"
+                  onClick={openPostJob}
+                >
+                  + Post a Job
+                </button>
+              </div>
+            ) : (
+              <div className="recruiter-job-list">
+                {recruiterJobs.map((job) => (
+                  <div className="recruiter-job-row" key={job.id}>
+                    <div className="recruiter-job-info">
+                      <div className="company-logo">
+                        {job.company?.charAt(0)}
+                      </div>
+
+                      <div>
+                        <h3>{job.title}</h3>
+                        <p>
+                          {job.location} · {job.experience}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="recruiter-job-actions">
+                      <button
+                        className="secondary-btn"
+                        onClick={() => openEditJob(job)}
+                      >
+                        Edit
+                      </button>
+
+                      <button
+                        className="danger-btn"
+                        onClick={() => deleteJob(job.id)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dashboard-section recruiter-applications">
+            <div className="dashboard-section-title">
+              <div>
+                <h2>Applications</h2>
+                <p className="section-subtitle">
+                  Candidates who applied to your portal.
+                </p>
+              </div>
 
               <button
                 className="secondary-btn"
@@ -593,7 +1153,11 @@ function App() {
               </button>
             </div>
 
-            {applications.length === 0 ? (
+            {loadingApplications ? (
+              <div className="loading-panel">
+                Loading applications...
+              </div>
+            ) : applications.length === 0 ? (
               <div className="empty-dashboard">
                 <h3>No applications yet</h3>
                 <p>Candidate applications will appear here.</p>
@@ -617,9 +1181,13 @@ function App() {
                         <td>{application.fullName}</td>
                         <td>{application.email}</td>
                         <td>{application.phone}</td>
-                        <td>{getJobTitle(application.jobId)}</td>
                         <td>
-                          <span className="status-badge">Applied</span>
+                          {getJobTitle(jobs, application.jobId)}
+                        </td>
+                        <td>
+                          <span className="status-badge">
+                            Applied
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -630,7 +1198,6 @@ function App() {
           </section>
         </main>
       ) : (
-        /* HOME */
         <>
           <section className="hero-section">
             <div className="hero-content">
@@ -639,8 +1206,8 @@ function App() {
               <h1>Find your next opportunity.</h1>
 
               <p>
-                Explore jobs from leading companies and take the next step
-                in your career.
+                Explore jobs from leading companies and take the
+                next step in your career.
               </p>
 
               <div className="search-box">
@@ -663,33 +1230,67 @@ function App() {
                 <h2>Latest Job Openings</h2>
               </div>
 
-              <div className="results">
-                {filteredJobs.length} jobs available
+              <div className="job-toolbar">
+                <div className="results">
+                  {loadingJobs
+                    ? "Loading jobs..."
+                    : `${sortedJobs.length} jobs available`}
+                </div>
+
+                <select
+                  className="sort-select"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                >
+                  <option value="newest">Sort: Newest</option>
+                  <option value="title">Sort: Job Title</option>
+                  <option value="company">Sort: Company</option>
+                </select>
               </div>
             </div>
 
-            {filteredJobs.length === 0 ? (
+            {loadingJobs ? (
+              renderSkeletons()
+            ) : sortedJobs.length === 0 ? (
               <div className="no-jobs">
                 <h3>No jobs found</h3>
                 <p>Try a different search term.</p>
               </div>
             ) : (
               <div className="jobs-container">
-                {filteredJobs.map((job) => (
+                {sortedJobs.map((job) => (
                   <article className="job-card" key={job.id}>
                     <div className="card-header">
                       <div className="company-logo">
                         {job.company?.charAt(0)}
                       </div>
 
-                      <span className="category-badge">
-                        {job.category}
-                      </span>
+                      <div className="card-badges">
+                        <span className="category-badge">
+                          {job.category}
+                        </span>
+
+                        <button
+                          className={
+                            savedJobs.includes(Number(job.id))
+                              ? "icon-btn saved"
+                              : "icon-btn"
+                          }
+                          onClick={() =>
+                            toggleSavedJob(job.id)
+                          }
+                          title="Save job"
+                        >
+                          ★
+                        </button>
+                      </div>
                     </div>
 
                     <h3>{job.title}</h3>
 
-                    <p className="company-name">{job.company}</p>
+                    <p className="company-name">
+                      {job.company}
+                    </p>
 
                     <div className="job-info">
                       <div>
@@ -712,12 +1313,30 @@ function App() {
                       {job.description}
                     </p>
 
-                    <button
-                      className="apply-btn"
-                      onClick={() => openJob(job)}
-                    >
-                      View Details <span>→</span>
-                    </button>
+                    <div className="card-actions">
+                      <button
+                        className="apply-btn"
+                        onClick={() => openJob(job)}
+                      >
+                        View Details <span>→</span>
+                      </button>
+
+                      <button
+                        className="icon-btn"
+                        onClick={() => shareJob(job)}
+                        title="Share job"
+                      >
+                        ↗
+                      </button>
+
+                      <button
+                        className="icon-btn"
+                        onClick={() => copyJobLink(job)}
+                        title="Copy job link"
+                      >
+                        🔗
+                      </button>
+                    </div>
                   </article>
                 ))}
               </div>
@@ -726,7 +1345,7 @@ function App() {
         </>
       )}
 
-      {/* JOB MODAL */}
+      {/* JOB DETAILS */}
       {selectedJob && (
         <div className="modal-overlay" onClick={closeJob}>
           <div
@@ -776,12 +1395,36 @@ function App() {
                   <p>{selectedJob.description}</p>
                 </div>
 
-                <button
-                  className="modal-apply-btn"
-                  onClick={startApplication}
-                >
-                  Apply for this position
-                </button>
+                <div className="modal-actions">
+                  <button
+                    className={
+                      savedJobs.includes(Number(selectedJob.id))
+                        ? "secondary-btn saved-main"
+                        : "secondary-btn"
+                    }
+                    onClick={() =>
+                      toggleSavedJob(selectedJob.id)
+                    }
+                  >
+                    {savedJobs.includes(Number(selectedJob.id))
+                      ? "★ Saved"
+                      : "☆ Save Job"}
+                  </button>
+
+                  <button
+                    className="secondary-btn"
+                    onClick={() => copyJobLink(selectedJob)}
+                  >
+                    Copy Link
+                  </button>
+
+                  <button
+                    className="modal-apply-btn"
+                    onClick={startApplication}
+                  >
+                    Apply Now
+                  </button>
+                </div>
               </>
             )}
 
@@ -791,7 +1434,9 @@ function App() {
                 onSubmit={submitApplication}
               >
                 <div className="form-title">
-                  <h2>Apply for {selectedJob.title}</h2>
+                  <h2>
+                    Apply for {selectedJob.title}
+                  </h2>
                   <p>{selectedJob.company}</p>
                 </div>
 
@@ -840,12 +1485,17 @@ function App() {
                   <button
                     type="button"
                     className="back-btn"
-                    onClick={() => setShowApplicationForm(false)}
+                    onClick={() =>
+                      setShowApplicationForm(false)
+                    }
                   >
                     Back
                   </button>
 
-                  <button type="submit" className="submit-btn">
+                  <button
+                    type="submit"
+                    className="submit-btn"
+                  >
                     Submit Application
                   </button>
                 </div>
@@ -854,6 +1504,7 @@ function App() {
 
             {applicationSubmitted && (
               <div className="success-message">
+                <div className="success-icon">✓</div>
                 <h2>Application Submitted</h2>
 
                 <p>
@@ -866,8 +1517,7 @@ function App() {
                   className="modal-apply-btn"
                   onClick={() => {
                     closeJob();
-                    loadApplications();
-                    setShowMyApplications(true);
+                    openApplications();
                   }}
                 >
                   View My Applications
@@ -898,10 +1548,13 @@ function App() {
             <div className="form-title">
               <div className="eyebrow">JOB PORTAL</div>
               <h2>Sign In</h2>
-              <p>Select your role to continue.</p>
+              <p>Select how you want to use JobPortal.</p>
             </div>
 
-            <form className="application-form" onSubmit={handleLogin}>
+            <form
+              className="application-form"
+              onSubmit={handleLogin}
+            >
               <div className="form-group">
                 <label>Email</label>
                 <input
@@ -933,7 +1586,9 @@ function App() {
                     }
                   />
                   <span>Job Seeker</span>
-                  <small>Browse jobs and apply</small>
+                  <small>
+                    Browse, save and apply for jobs
+                  </small>
                 </label>
 
                 <label className="role-option">
@@ -950,11 +1605,16 @@ function App() {
                     }
                   />
                   <span>Recruiter</span>
-                  <small>Post jobs and view applicants</small>
+                  <small>
+                    Post and manage job openings
+                  </small>
                 </label>
               </div>
 
-              <button className="submit-btn" type="submit">
+              <button
+                className="submit-btn"
+                type="submit"
+              >
                 Continue
               </button>
             </form>
@@ -962,88 +1622,55 @@ function App() {
         </div>
       )}
 
-      {/* POST JOB */}
+      {/* POST / EDIT JOB */}
       {showPostJob && (
         <div className="modal-overlay">
           <div className="job-modal">
             <button
               className="close-btn"
-              onClick={() => setShowPostJob(false)}
+              onClick={() => {
+                setShowPostJob(false);
+                setEditingJob(null);
+              }}
             >
               ×
             </button>
 
-            <form className="application-form" onSubmit={postJob}>
+            <form className="application-form" onSubmit={saveJob}>
               <div className="form-title">
-                <h2>Post a Job</h2>
-                <p>Create a new job opening.</p>
+                <h2>
+                  {editingJob ? "Edit Job" : "Post a Job"}
+                </h2>
+                <p>
+                  {editingJob
+                    ? "Update the job opening."
+                    : "Create a new job opening."}
+                </p>
               </div>
 
-              <div className="form-group">
-                <label>Job Title</label>
-                <input
-                  name="title"
-                  value={jobForm.title}
-                  onChange={handleJobChange}
-                  placeholder="Java Developer"
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Company</label>
-                <input
-                  name="company"
-                  value={jobForm.company}
-                  onChange={handleJobChange}
-                  placeholder="ABC Technologies"
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Location</label>
-                <input
-                  name="location"
-                  value={jobForm.location}
-                  onChange={handleJobChange}
-                  placeholder="Bangalore"
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Salary</label>
-                <input
-                  name="salary"
-                  value={jobForm.salary}
-                  onChange={handleJobChange}
-                  placeholder="₹6 LPA"
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Experience</label>
-                <input
-                  name="experience"
-                  value={jobForm.experience}
-                  onChange={handleJobChange}
-                  placeholder="0-2 Years"
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Category</label>
-                <input
-                  name="category"
-                  value={jobForm.category}
-                  onChange={handleJobChange}
-                  placeholder="Software Development"
-                  required
-                />
-              </div>
+              {[
+                ["title", "Job Title", "Java Developer"],
+                ["company", "Company", "ABC Technologies"],
+                ["location", "Location", "Bangalore"],
+                ["salary", "Salary", "₹6 LPA"],
+                ["experience", "Experience", "0-2 Years"],
+                [
+                  "category",
+                  "Category",
+                  "Software Development",
+                ],
+              ].map(([name, label, placeholder]) => (
+                <div className="form-group" key={name}>
+                  <label>{label}</label>
+                  <input
+                    name={name}
+                    value={jobForm[name]}
+                    onChange={handleJobChange}
+                    placeholder={placeholder}
+                    required
+                  />
+                </div>
+              ))}
 
               <div className="form-group">
                 <label>Description</label>
@@ -1056,11 +1683,20 @@ function App() {
                 />
               </div>
 
-              <button className="submit-btn" type="submit">
-                Publish Job
+              <button
+                className="submit-btn"
+                type="submit"
+              >
+                {editingJob ? "Save Changes" : "Publish Job"}
               </button>
             </form>
           </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="toast">
+          {toast}
         </div>
       )}
 
@@ -1069,13 +1705,22 @@ function App() {
           <div className="footer-logo">
             Job<span>Portal</span>
           </div>
-          <p>Connecting talent with opportunity.</p>
+          <p>
+            Connecting talent with opportunity.
+          </p>
         </div>
 
         <p>© 2026 JobPortal</p>
       </footer>
     </div>
   );
+}
+
+function getJobTitle(jobs, jobId) {
+  const job = jobs.find(
+    (item) => Number(item.id) === Number(jobId)
+  );
+  return job ? job.title : "Job";
 }
 
 export default App;
